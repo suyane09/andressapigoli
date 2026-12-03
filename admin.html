@@ -172,6 +172,9 @@ label.f>input,label.f>select,label.f>textarea{margin-top:5px;text-transform:none
 .vup{margin-top:10px;border:1px dashed var(--nude2);border-radius:14px;padding:12px;background:var(--paper)}
 .vup .vr{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .vup video{width:100%;max-width:320px;max-height:240px;border-radius:10px;background:#000;margin-top:10px;display:block}
+.vup video[hidden]{display:none}
+.vup .exercise-embed{display:block;width:100%;max-width:360px;min-height:200px;aspect-ratio:16/9;border:0;border-radius:10px;background:#000;margin:10px 0 4px}
+.vup .video-link{display:inline-block;margin-top:4px;text-decoration:underline}
 .vup .pg{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:10px}
 .vup .pg i{display:block;height:100%;width:0;background:var(--nude2);transition:width .2s}
 .vup .vs{font-size:.82rem;color:var(--muted);margin-top:6px}
@@ -216,6 +219,7 @@ label.f>input,label.f>select,label.f>textarea{margin-top:5px;text-transform:none
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="exercise-video.js"></script>
 <script>
 (function(){
 var CFG={
@@ -353,6 +357,8 @@ ib("↑","Subir",j===0,function(){swap(w.ex,j,j-1);mark();editor(box)}),
 ib("↓","Descer",j===last,function(){swap(w.ex,j,j+1);mark();editor(box)}),
 ib("⧉","Duplicar",false,function(){w.ex.splice(j+1,0,{nm:e.nm,s:e.s,r:e.r,d:e.d,o:e.o,v:e.v,_k:null});mark();editor(box)}),
 ib("✕","Excluir exercício",false,function(){w.ex.splice(j,1);mark();editor(box)},"x")]);
+var videoLink=txt(e.v,"https://youtu.be/...",300,function(v){e.v=v});
+var preview=vidBox(e,box,videoLink);
 return h("div",{class:"ex"},[
 h("div",{class:"t"},[h("span",{class:"n",text:String(j+1)}),txt(e.nm,"Nome do exercício",80,function(v){e.nm=v},"exlist"),tools]),
 h("div",{class:"g3"},[
@@ -361,19 +367,28 @@ fld("Repetições",h("input",{type:"text",value:e.r,maxlength:12,placeholder:"12
 fld("Descanso",rest(e.d,function(v){e.d=v}))]),
 h("div",{class:"g2"},[
 fld("Observação / execução",txt(e.o,"Ex.: Joelhos alinhados com os pés",200,function(v){e.o=v})),
-fld("Ou cole um link de vídeo",txt(e.v,"https://...",300,function(v){e.v=v}))]),
-vidBox(e,box)])}
-function isUp(u){return/cloudinary\.com|firebasestorage|storage\.googleapis/.test(u||"")}
-function vidBox(e,box){
+fld("Ou cole um link de vídeo",videoLink)]),
+preview])}
+function vidBox(e,box,videoLink){
 var wrap=h("div",{class:"vup"}),fi=h("input",{type:"file",accept:"video/*",hidden:true}),
 pg=h("div",{class:"pg",hidden:true},[h("i")]),vs=h("div",{class:"vs"});
-var has=e.v&&isUp(e.v);
-var pick=h("button",{class:"sm",type:"button",text:has?"Trocar vídeo":"Enviar vídeo da galeria",onclick:function(){fi.click()}});
-var row=h("div",{class:"vr"},[pick]);
-if(has)row.appendChild(h("button",{class:"sm danger",type:"button",text:"Remover vídeo",onclick:function(){e.v="";mark();editor(box)}}));
-wrap.appendChild(row);wrap.appendChild(fi);wrap.appendChild(pg);wrap.appendChild(vs);
-if(has)wrap.appendChild(h("video",{src:e.v,controls:true,playsinline:true,preload:"metadata"}));
-else vs.textContent="Escolha um vídeo curto da sua galeria (até 100 MB). Os alunos assistem dentro do app.";
+var pick=h("button",{class:"sm",type:"button",text:"Enviar vídeo da galeria",onclick:function(){fi.click()}});
+var remove=h("button",{class:"sm danger",type:"button",text:"Remover vídeo",onclick:function(){e.v="";videoLink.value="";mark();showPreview()}});
+var row=h("div",{class:"vr"},[pick,remove]);
+var preview=h("div",{class:"vs"});
+wrap.appendChild(row);wrap.appendChild(fi);wrap.appendChild(pg);wrap.appendChild(vs);wrap.appendChild(preview);
+function showPreview(){
+remove.hidden=!e.v.trim();
+var player=exerciseVideo.render(h,e.v,{
+title:"Prévia de "+(e.nm||"vídeo do exercício"),linkClass:"video-link",
+error:"O vídeo original não carregou. Cole um novo link, por exemplo de um vídeo não listado no YouTube."
+});
+preview.replaceChildren();
+if(player)preview.appendChild(player);
+else preview.textContent=e.v.trim()?"Confira se o link do vídeo está completo.":"Para usar o YouTube, envie o vídeo como não listado e cole o link acima.";
+}
+videoLink.onchange=showPreview;
+showPreview();
 fi.onchange=function(){
 var f=fi.files[0];fi.value="";if(!f)return;
 if(f.type.indexOf("video/")!==0){toast("Escolha um arquivo de vídeo.");return}
