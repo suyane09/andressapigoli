@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>Painel | Andressa Pigoli</title>
+<link rel="manifest" href="painel.webmanifest">
+<link rel="apple-touch-icon" href="painel-icon-192.png">
+<meta name="theme-color" content="#1a1615">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&family=Jost:wght@300;400;500&family=Caveat:wght@500&display=swap" rel="stylesheet">
 <style>
@@ -110,7 +113,7 @@ label.f>input,label.f>select,label.f>textarea{margin-top:5px;text-transform:none
 .ex .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-top:10px}
 .addex{width:100%;margin-top:14px;border:2px dashed var(--nude2);background:transparent;border-radius:14px;padding:16px;cursor:pointer;color:var(--muted);font-size:.95rem}
 .addex:hover{background:var(--cream);color:var(--ink)}
-.savebar{position:fixed;left:330px;right:0;bottom:0;z-index:20;background:rgba(26,22,21,.97);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 30px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+.savebar{flex-wrap:wrap;position:fixed;left:330px;right:0;bottom:0;z-index:20;background:rgba(26,22,21,.97);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 30px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 #sbStat{font-size:.88rem;color:#cfc5bb}
 #sbStat.dirty{color:var(--nude)}
 #sbStat.dirty::before{content:"● ";color:var(--nude2)}
@@ -236,6 +239,7 @@ var $=function(i){return document.getElementById(i)};
 function h(tag,props,kids){var e=document.createElement(tag);for(var k in (props||{})){var v=props[k];if(k==="class")e.className=v;else if(k==="text")e.textContent=v;else if(k.slice(0,2)==="on")e[k]=v;else if(v!==undefined&&v!==null&&v!==false)e.setAttribute(k,v===true?"":v)}(kids||[]).forEach(function(c){if(c)e.appendChild(typeof c==="string"?document.createTextNode(c):c)});return e}
 
 var mode="lib",LIB=[],ALU=[],cur=null,tab="treinos",ed=[],sel=0,dirty=false,Q="";
+var account="",resume=null,libReady=false,libFailed=false,saving=false,draftConflict=false;
 
 function ask(o,ok){var m=$("mdl");$("mdlT").textContent=o.titulo;$("mdlP").textContent=o.texto;$("mdlYes").textContent=o.botao||"Excluir";
 function close(){m.className="";document.removeEventListener("keydown",key)}
@@ -260,19 +264,43 @@ $("lgErr").textContent=bad.indexOf(e.code)>-1?"E-mail ou senha incorretos.":e.co
 $("lgGo").onclick=login;
 $("lgPass").onkeydown=function(e){if(e.key==="Enter")login()};
 $("lgMail").onkeydown=function(e){if(e.key==="Enter")$("lgPass").focus()};
-$("sair").onclick=function(){if(dirty&&!confirm("Há alterações não salvas. Sair mesmo assim?"))return;dirty=false;cur=null;auth.signOut()};
-auth.onAuthStateChanged(function(u){$("vLogin").hidden=!!u;$("vApp").hidden=!u;if(u)loadAll();else if(unsub){unsub();unsub=null}});
-addEventListener("beforeunload",function(e){if(dirty){e.preventDefault();e.returnValue=""}});
+$("sair").onclick=function(){
+if(saving||hasPendingUpload()){toast("Aguarde a operação terminar.");return}
+rememberView();
+if(dirty&&!draftStored&&!confirm("O rascunho não pôde ser guardado. Sair mesmo assim?"))return;
+auth.signOut().catch(function(){toast("Não foi possível sair. Tente novamente.")})};
+auth.onAuthStateChanged(function(u){
+$("vLogin").hidden=!!u;$("vApp").hidden=!u;
+if(u){account=u.uid;loadAll();return}
+if(unsub){unsub();unsub=null}
+account="";resume=null;ed=[];ALU=[];LIB=[];cur=null;dirty=false;
+$("main").innerHTML="";$("lista").innerHTML="";
+});
+addEventListener("pagehide",rememberView);
+document.addEventListener("visibilitychange",function(){if(document.hidden)rememberView()});
+addEventListener("beforeunload",function(e){
+rememberView();
+if(hasPendingUpload()||(dirty&&!draftStored)){e.preventDefault();e.returnValue=""}
+});
 
 /* ---------- lista de alunos ---------- */
 var unsub=null,first=true;
 function loadAll(){
+resume=readLocal("view");libReady=false;libFailed=false;LIB=[];ALU=[];dirty=false;
+setMode(resume&&resume.mode==="alu"?"alu":"lib",true);
+loadLib();
 $("lista").textContent="Carregando...";
-loadLib();setMode("lib",true);
 if(unsub)unsub();first=true;
-unsub=db.collection("alunos").orderBy("criado","desc").onSnapshot(function(q){
+unsub=db.collection("alunos").orderBy("criado","desc").onSnapshot({includeMetadataChanges:true},function(q){
 ALU=q.docs.map(norm);renderList();
-if(first){first=false;if(!(cur&&find(cur)))cur=null;if(mode==="alu")renderMain()}
+if(first&&(!q.metadata?.fromCache||(resume?.cur&&find(resume.cur)))){
+first=false;
+if(resume&&mode==="alu"){
+var view=resume;resume=null;
+if(view.cur&&find(view.cur))pick(view.cur,view);
+else rememberView()
+}else if(mode==="alu")renderMain()
+}
 },function(e){$("lista").textContent="Não foi possível carregar os alunos ("+(e.code||"erro")+"). Confira as regras do Firestore e se este e-mail é o da Andressa."})}
 function renderList(){
 var box=$("lista");box.innerHTML="";var q=Q.toLowerCase();
@@ -284,11 +312,15 @@ $("busca").oninput=function(){Q=this.value;renderList()};
 
 function buildEd(){
 var a=find(cur);
-ed=a.treinos.map(function(w,i){return{n:w.n||"",f:w.f||"",ex:(w.ex||[]).map(function(e,j){var d=parseInt(e.d);return{nm:e.nm||"",s:String(e.s||"3"),r:String(e.r||"12"),d:isNaN(d)?60:d,o:e.o||"",v:e.v||"",_k:i+"_"+j}})}});
-dirty=false;sel=0;base=snap()}
-function pick(id){
-if(id!==cur&&dirty&&!confirm("Há alterações não salvas neste aluno. Trocar mesmo assim?"))return;
-cur=id;tab="treinos";buildEd();$("app").classList.add("detail");renderList();renderMain();scrollTo(0,0)}
+restoreEditor(a.treinos.map(function(w,i){var copy=copyW(w);copy.ex.forEach(function(e,j){e._k=i+"_"+j});return copy}));
+}
+function pick(id,view){
+if(id===cur||(!view&&!canLeave()))return;
+resume=null;cur=id;tab=view&&["dados","evolucao"].includes(view.tab)?view.tab:"treinos";
+buildEd();if(view)setSelection(view.sel);
+$("app").classList.add("detail");renderList();renderMain();
+if(view)restoreScroll(view.y);else{scrollTo(0,0);rememberView()}
+}
 
 
 /* ---------- painel do aluno ---------- */
@@ -299,27 +331,76 @@ return"https://wa.me/?text="+encodeURIComponent(msg)}
 function renderMain(){
 var m=$("main");m.innerHTML="";var a=cur&&find(cur);
 if(!a){$("app").classList.remove("detail");m.appendChild(h("div",{class:"blank"},[h("div",{class:"script",text:"Selecione um aluno"}),h("p",{text:"Escolha um aluno na lista para montar o treino dele ou usar um treino da sua biblioteca."})]));return}
-m.appendChild(h("button",{class:"sm back",type:"button",text:"← Alunos",onclick:function(){if(dirty&&!confirm("Há alterações não salvas. Voltar mesmo assim?"))return;dirty=false;cur=null;renderList();renderMain()}}));
+m.appendChild(h("button",{class:"sm back",type:"button",text:"← Alunos",onclick:function(){if(!canLeave())return;dirty=false;cur=null;renderList();renderMain();scrollTo(0,0);rememberView()}}));
 var cp=h("button",{class:"sm",type:"button",text:"Copiar código",onclick:function(){try{navigator.clipboard.writeText(fc(a.id))}catch(e){}toast("Código copiado: "+fc(a.id))}});
 m.appendChild(h("div",{class:"phead"},[avatar(a,"lg"),h("div",{class:"nm"},[h("h2",{text:a.nome}),h("span",{class:"code",text:fc(a.id)})]),
 h("div",{class:"acts"},[cp,h("a",{class:"sm",href:waLink(a),target:"_blank",rel:"noopener",text:"Enviar no WhatsApp"}),h("button",{class:"sm danger",type:"button",text:"Excluir aluno",onclick:function(){del(a)}})])]));
 var tabs=h("div",{class:"tabs",role:"tablist"});
 [["treinos","Treinos"],["dados","Dados do aluno"],["evolucao","Evolução e cargas"]].forEach(function(t){
-tabs.appendChild(h("button",{class:tab===t[0]?"on":"",type:"button",role:"tab",text:t[1],onclick:function(){if(tab===t[0])return;tab=t[0];renderMain()}}))});
+tabs.appendChild(h("button",{class:tab===t[0]?"on":"",type:"button",role:"tab",text:t[1],onclick:function(){if(tab===t[0]||!canLeave())return;tab=t[0];renderMain();rememberView()}}))});
 m.appendChild(tabs);
 var body=h("div",{id:"body"});m.appendChild(body);
-if(tab==="treinos"){if(LIB.length)m.insertBefore(libBar(body),body);editor(body);m.appendChild(h("div",{class:"savebar"},[h("span",{id:"sbStat"}),h("button",{class:"btn",id:"sbBtn",type:"button",text:"Salvar treinos",onclick:save})]));stat()}
+if(tab==="treinos"){if(LIB.length)m.insertBefore(libBar(body),body);editor(body);m.appendChild(h("div",{class:"savebar"},[h("span",{id:"sbStat",role:"status"}),h("button",{class:"sm",id:"sbLatest",type:"button",hidden:true,text:"Abrir versão publicada",onclick:openLatest}),h("button",{class:"btn",id:"sbBtn",type:"button",text:"Salvar treinos",onclick:save})]));stat()}
 else if(tab==="dados")dados(body,a);else evolucao(body,a)}
 function del(a){
 ask({titulo:"Excluir "+a.nome+"?",texto:"Os treinos e o histórico de cargas deste aluno serão apagados. Essa ação não pode ser desfeita.",botao:"Sim, excluir"},function(){
-db.collection("alunos").doc(a.id).delete().then(function(){ALU=ALU.filter(function(x){return x.id!==a.id});cur=null;dirty=false;renderList();renderMain();toast("Aluno excluído.")}).catch(function(){toast("Não foi possível excluir.")})})}
+db.collection("alunos").doc(a.id).delete().then(function(){writeLocal("student:"+a.id,null);ALU=ALU.filter(function(x){return x.id!==a.id});cur=null;dirty=false;renderList();renderMain();rememberView();toast("Aluno excluído.")}).catch(function(){toast("Não foi possível excluir.")})})}
 
 /* ---------- editor de treinos ---------- */
-function stat(){var s=$("sbStat");if(!s)return;s.className=dirty?"dirty":"";s.textContent=dirty?"Alterações não salvas":"Tudo salvo"}
-/* "base" guarda o estado salvo; só há alteração se o editor for diferente dele */
-var base="[]";
-function snap(){return JSON.stringify(ed.map(function(w){return{n:w.n,f:w.f,ex:w.ex.map(function(e){return{nm:e.nm,s:e.s,r:e.r,d:e.d,o:e.o,v:e.v}})}}))}
-function mark(){dirty=snap()!==base;stat()}
+var base="[]",draftStored=false;
+function scope(){return mode==="lib"?"library":cur?"student:"+cur:null}
+function readLocal(name){
+if(!account)return null;
+try{return JSON.parse(localStorage.getItem("ap-draft:v1:"+account+":"+name))}catch(e){return null}
+}
+function writeLocal(name,value){
+if(!account)return false;
+try{
+var key="ap-draft:v1:"+account+":"+name;
+if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,JSON.stringify(value));
+return true
+}catch(e){return false}
+}
+function snapshot(rows){
+return rows.map(function(w){return{n:w.n,f:w.f,ex:w.ex.map(function(e){
+return{nm:e.nm,s:e.s,r:e.r,d:e.d,o:e.o,v:e.v,_k:e._k??null}
+})}})
+}
+function setSelection(index){sel=Math.max(0,Math.min(Number.isInteger(index)?index:0,ed.length-1))}
+function restoreEditor(rows){
+ed=rows;base=JSON.stringify(snapshot(rows));sel=0;dirty=false;draftStored=false;draftConflict=false;
+var draft=readLocal(scope());
+if(draft&&Array.isArray(draft.rows)&&draft.base!==undefined){
+ed=draft.rows;base=draft.base;setSelection(draft.sel);
+dirty=JSON.stringify(snapshot(ed))!==base;draftStored=dirty
+}
+}
+function stat(){
+var s=$("sbStat");if(!s)return;s.className=dirty?"dirty":"";
+s.textContent=draftConflict?"O treino foi alterado em outra sessão.":dirty?(draftStored?"Rascunho guardado neste aparelho":"Alterações ainda não guardadas"):"Tudo salvo";
+$("sbLatest").hidden=!draftConflict
+}
+function rememberView(){
+if(!account||resume)return draftStored;
+return writeLocal("view",{mode:mode,cur:cur,tab:tab,sel:sel,y:scrollY})
+}
+function restoreScroll(y){
+requestAnimationFrame(function(){scrollTo(0,Math.max(0,Number(y)||0))})
+}
+function mark(){
+var rows=snapshot(ed),wasDirty=dirty;
+dirty=JSON.stringify(rows)!==base;
+if(dirty)draftStored=writeLocal(scope(),{base:base,rows:rows,sel:sel});
+else if(wasDirty){writeLocal(scope(),null);draftStored=false}
+rememberView();stat()
+}
+function hasPendingUpload(){
+return ed.some(function(w){return w.ex.some(function(e){return e._up})})
+}
+function canLeave(){
+if(saving||hasPendingUpload()){toast("Aguarde a operação terminar.");return false}
+return !dirty||draftStored||confirm("O rascunho não pôde ser guardado. Sair da edição mesmo assim?")
+}
 function swap(arr,i,j){var t=arr[i];arr[i]=arr[j];arr[j]=t}
 function fld(label,input){var l=h("label",{class:"f"},[label]);l.appendChild(input);return l}
 function txt(val,ph,max,fn,list){var i=h("input",{type:"text",value:val,placeholder:ph||"",maxlength:max||120,oninput:function(){fn(this.value);mark()}});if(list)i.setAttribute("list",list);return i}
@@ -330,7 +411,7 @@ vals.forEach(function(v){var o=h("option",{value:v,text:v===0?"Sem descanso":v>=
 function editor(box){
 box.innerHTML="";
 var chips=h("div",{class:"chips"});
-ed.forEach(function(w,i){chips.appendChild(h("button",{class:"chip"+(i===sel?" on":""),type:"button",text:w.n||("Treino "+(i+1)),onclick:function(){sel=i;editor(box)}}))});
+ed.forEach(function(w,i){chips.appendChild(h("button",{class:"chip"+(i===sel?" on":""),type:"button",text:w.n||("Treino "+(i+1)),onclick:function(){sel=i;mark();editor(box)}}))});
 chips.appendChild(h("button",{class:"chip add",type:"button",text:"+ Novo treino",onclick:function(){var L="ABCDEFGHIJ";ed.push({n:"Treino "+(L.charAt(ed.length)||(ed.length+1)),f:"",ex:[]});sel=ed.length-1;mark();editor(box)}}));
 box.appendChild(chips);
 var w=ed[sel];
@@ -424,42 +505,97 @@ finally{e._up=false;pick.disabled=remove.disabled=videoLink.disabled=false;pg.hi
 };
 return wrap}
 
+function editorRows(rows,student){
+return rows.map(function(w,i){
+var copy=copyW(w);
+if(student)copy.ex.forEach(function(e,j){e._k=i+"_"+j});
+return copy
+})
+}
 function save(){
-if(ed.some(function(w){return w.ex.some(function(e){return e._up})})){toast("Aguarde o envio do vídeo terminar.");return}
-if(mode==="lib")return saveLib();
-var a=find(cur),btn=$("sbBtn");btn.disabled=true;btn.textContent="Salvando...";
-ed.forEach(function(w){w.ex=w.ex.filter(function(e){return e.nm.trim()})});
-var clean=ed.map(function(w){return{n:w.n.trim()||"Treino",f:w.f.trim(),ex:w.ex.map(function(e){
-var o={nm:e.nm.trim(),s:String(e.s).trim()||"3",r:String(e.r).trim()||"12",d:e.d||0,o:e.o.trim()},v=e.v.trim();
+if(saving||hasPendingUpload()){toast("Aguarde a operação terminar.");return}
+var student=mode==="alu",a=student&&find(cur),key=scope(),original=base;
+var currentDraft=JSON.stringify(snapshot(ed));
+var rows=JSON.parse(currentDraft).map(function(w){w.ex=w.ex.filter(function(e){return e.nm.trim()});return w});
+var clean=rows.map(function(w){return{n:w.n.trim()||"Treino",f:w.f.trim(),ex:w.ex.map(function(e){
+var o={nm:e.nm.trim(),s:e.s.trim()||"3",r:e.r.trim()||"12",d:e.d||0,o:e.o.trim()},v=e.v.trim();
 if(v)o.v=/^https?:\/\//i.test(v)?v:"https://"+v;return o})}});
-var ref=db.collection("alunos").doc(cur);
-ref.get().then(function(s){
-var old=(s.data()||{}).cargas||{},neu={};
-ed.forEach(function(w,i){w.ex.forEach(function(e,j){if(e._k&&old[e._k])neu[i+"_"+j]=old[e._k]})});
-return ref.update({treinos:clean,cargas:neu}).then(function(){
-a.treinos=clean;a.cargas=neu;
-ed.forEach(function(w,i){w.ex.forEach(function(e,j){e._k=i+"_"+j})});
-dirty=false;base=snap();renderList();if(sel>=ed.length)sel=Math.max(0,ed.length-1);renderMain();toast("Treinos salvos! Já aparecem para o aluno.")})
-}).catch(function(e){btn.disabled=false;btn.textContent="Salvar treinos";toast("Erro ao salvar ("+(e.code||"tente de novo")+").")})}
+var ref=student?db.collection("alunos").doc(cur):db.collection("modelos").doc("biblioteca");
+var btn=$("sbBtn"),main=$("main");saving=true;main.inert=true;btn.disabled=true;btn.textContent="Salvando...";
+db.runTransaction(async function(tx){
+var doc=await tx.get(ref),current=doc.exists?doc.data():{};
+var savedRows=editorRows(current.treinos||[],student);
+if((student&&!doc.exists)||JSON.stringify(snapshot(savedRows))!==original)throw new Error("draft-conflict");
+if(!student){tx.set(ref,{treinos:clean});return null}
+var old=current.cargas||{},neu={};
+rows.forEach(function(w,i){w.ex.forEach(function(e,j){if(e._k&&old[e._k])neu[i+"_"+j]=old[e._k]})});
+tx.update(ref,{treinos:clean,cargas:neu});return neu
+}).then(function(cargas){
+var stored=readLocal(key);
+if(stored&&JSON.stringify(stored.rows)===currentDraft)writeLocal(key,null);
+draftStored=false;dirty=false;draftConflict=false;
+ed=editorRows(clean,student);base=JSON.stringify(snapshot(ed));setSelection(sel);
+if(student){a.treinos=clean;a.cargas=cargas;renderList();renderMain()}
+else{LIB=clean;renderLib()}
+rememberView();toast(student?"Treinos salvos! Já aparecem para o aluno.":"Treinos salvos na sua biblioteca!")
+}).catch(function(error){
+btn.disabled=false;btn.textContent="Salvar treinos";
+if(error.message==="draft-conflict"){
+draftConflict=true;stat();toast("Este treino mudou em outra sessão.");return
+}
+toast("Não foi possível salvar agora. Confira a conexão e tente novamente.")
+}).finally(function(){saving=false;main.inert=false})
+}
+
+function openLatest(){
+ask({titulo:"Abrir a versão publicada?",texto:"Ao abrir a versão atual, o rascunho local deste treino será descartado.",botao:"Abrir versão publicada"},async function(){
+if(saving||hasPendingUpload())return;
+var student=mode==="alu",key=scope(),main=$("main");
+var ref=student?db.collection("alunos").doc(cur):db.collection("modelos").doc("biblioteca");
+saving=true;main.inert=true;
+try{
+var doc=await ref.get({source:"server"}),data=doc.exists?doc.data():{};
+if(student&&!doc.exists){toast("Este aluno não está mais na lista.");return}
+var rows=data.treinos||[],index=sel;
+writeLocal(key,null);restoreEditor(editorRows(rows,student));setSelection(index);
+if(student){var a=find(cur);a.treinos=rows;a.cargas=data.cargas||{};renderList();renderMain()}
+else{LIB=rows;libReady=true;renderLib()}
+rememberView()
+}catch(error){toast("Não foi possível abrir a versão publicada. O rascunho foi mantido.")}
+finally{saving=false;main.inert=false}
+})
+}
 
 /* ---------- biblioteca "Meus treinos" ---------- */
 function copyW(w){return{n:w.n||"",f:w.f||"",ex:(w.ex||[]).map(function(e){var d=parseInt(e.d);return{nm:e.nm||"",s:String(e.s||"3"),r:String(e.r||"12"),d:isNaN(d)?60:d,o:e.o||"",v:e.v||"",_k:null}})}}
-function loadLib(){db.collection("modelos").doc("biblioteca").get().then(function(s){LIB=(s.exists&&s.data().treinos)||[];if(mode==="lib"&&!dirty){buildLib();renderLib()}}).catch(function(){toast("Não foi possível carregar sua biblioteca (confira as regras do Firestore).")})}
-function buildLib(){ed=LIB.map(copyW);dirty=false;sel=0;base=snap()}
+function loadLib(){
+var uid=account;
+db.collection("modelos").doc("biblioteca").get().then(function(s){
+if(account!==uid)return;
+LIB=(s.exists&&s.data().treinos)||[];libReady=true;
+if(mode==="lib"){if(!dirty)buildLib();if(resume||!dirty)finishLibraryResume()}
+else if(mode==="alu"&&cur&&tab==="treinos"){
+var body=$("body");
+if(LIB.length&&body&&!$("main").querySelector(".libbar"))$("main").insertBefore(libBar(body),body)
+}
+}).catch(function(){
+if(account!==uid)return;
+libFailed=true;if(mode==="lib"){if(!dirty)buildLib();if(resume||!dirty)finishLibraryResume()}
+})
+}
+function buildLib(){restoreEditor(editorRows(LIB,false))}
+function finishLibraryResume(){
+var view=resume;resume=null;if(view)setSelection(view.sel);
+renderLib();if(view)restoreScroll(view.y)
+}
 function renderLib(){
 var m=$("main");m.innerHTML="";
 m.appendChild(h("div",{class:"phead"},[h("div",{class:"nm"},[h("h2",{text:"Meus treinos"}),h("p",{class:"newlink",text:"Monte aqui os seus treinos e exercícios. Depois, na aba Alunos, escolha o aluno e adicione estes treinos à ficha dele."})])]));
+if(!libReady&&!dirty){
+m.appendChild(h("p",{text:libFailed?"Não foi possível abrir os treinos. Confira a conexão e recarregue a página.":"Carregando treinos…"}));return
+}
 var body=h("div",{id:"body"});m.appendChild(body);editor(body);
-m.appendChild(h("div",{class:"savebar"},[h("span",{id:"sbStat"}),h("button",{class:"btn",id:"sbBtn",type:"button",text:"Salvar treinos",onclick:save})]));stat()}
-function saveLib(){
-var btn=$("sbBtn");btn.disabled=true;btn.textContent="Salvando...";
-ed.forEach(function(w){w.ex=w.ex.filter(function(e){return e.nm.trim()})});
-var clean=ed.map(function(w){return{n:w.n.trim()||"Treino",f:w.f.trim(),ex:w.ex.map(function(e){
-var o={nm:e.nm.trim(),s:String(e.s).trim()||"3",r:String(e.r).trim()||"12",d:e.d||0,o:e.o.trim()},v=e.v.trim();
-if(v)o.v=/^https?:\/\//i.test(v)?v:"https://"+v;return o})}});
-db.collection("modelos").doc("biblioteca").set({treinos:clean}).then(function(){
-LIB=clean;dirty=false;base=snap();if(sel>=ed.length)sel=Math.max(0,ed.length-1);renderLib();toast("Treinos salvos na sua biblioteca!")
-}).catch(function(e){btn.disabled=false;btn.textContent="Salvar treinos";toast("Erro ao salvar ("+(e.code||"tente de novo")+").")})}
+m.appendChild(h("div",{class:"savebar"},[h("span",{id:"sbStat",role:"status"}),h("button",{class:"sm",id:"sbLatest",type:"button",hidden:true,text:"Abrir versão publicada",onclick:openLatest}),h("button",{class:"btn",id:"sbBtn",type:"button",text:"Salvar treinos",onclick:save})]));stat()}
 function libBar(body){
 var s=h("select",{"aria-label":"Treino da biblioteca"});
 LIB.forEach(function(w,i){s.appendChild(h("option",{value:i,text:w.n||("Treino "+(i+1))}))});
@@ -467,13 +603,14 @@ return h("div",{class:"libbar"},[h("small",{text:"Da minha biblioteca:"}),s,h("b
 var w=LIB[+s.value];if(!w)return;ed.push(copyW(w));sel=ed.length-1;mark();editor(body);toast("Treino adicionado. Clique em Salvar treinos.")}})])}
 function setMode(m,f){
 if(m===mode&&!f)return;
-if(dirty&&!confirm("Há alterações não salvas. Trocar mesmo assim?"))return;
-dirty=false;mode=m;cur=null;
+if(!f&&!canLeave())return;
+if(!f)resume=null;
+dirty=false;ed=[];mode=m;cur=null;tab="treinos";sel=0;
 $("nvLib").className="sm"+(m==="lib"?" on":"");$("nvAlu").className="sm"+(m==="alu"?" on":"");
 var app=$("app");
 if(m==="lib"){app.classList.add("solo");app.classList.remove("detail");buildLib();renderLib()}
 else{app.classList.remove("solo");renderList();renderMain()}
-scrollTo(0,0)}
+if(!f){scrollTo(0,0);rememberView()}}
 $("nvLib").onclick=function(){setMode("lib")};$("nvAlu").onclick=function(){setMode("alu")};
 
 /* ---------- dados e evolução ---------- */
